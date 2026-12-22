@@ -1,0 +1,10 @@
+[project]
+name = "akilli-sehir-talep"
+version = "1.0.0"
+description = "Belediye vatandaş talep yönetimi ve akıllı birim yönlendirme sistemi (portföy projesi)"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = ["error::DeprecationWarning:app.*", "error::FutureWarning"]

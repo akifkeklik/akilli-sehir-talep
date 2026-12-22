@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AkıllıŞehir Talep — Vatandaş</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">AkıllıŞehir Talep <span>| Vatandaş</span></div>
+    <nav>
+      <a href="/" class="active">Talep Oluştur</a>
+      <a href="/panel">Personel Paneli</a>
+      <a href="/docs">API</a>
+      <span id="user-chip" class="user-chip hidden"></span>
+      <button id="logout-btn" class="secondary hidden" type="button">Çıkış</button>
+    </nav>
+  </header>
+
+  <main>
+    <div class="grid grid-2">
+      <!-- Sol sütun: giriş veya talep formu -->
+      <section>
+        <div id="auth-card" class="card">
+          <div class="tabs" role="tablist">
+            <button type="button" class="active" data-tab="login">Giriş Yap</button>
+            <button type="button" data-tab="register">Kayıt Ol</button>
+          </div>
+          <div id="auth-alert"></div>
+
+          <form id="login-form" novalidate>
+            <div class="field">
+              <label for="login-email">E-posta</label>
+              <input id="login-email" name="email" type="email" autocomplete="username" required>
+            </div>
+            <div class="field">
+              <label for="login-password">Parola</label>
+              <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+            </div>
+            <button type="submit">Giriş Yap</button>
+          </form>
+
+          <form id="register-form" class="hidden" novalidate>
+            <div class="field">
+              <label for="reg-name">Ad Soyad</label>
+              <input id="reg-name" name="full_name" required minlength="3" maxlength="120">
+            </div>
+            <div class="field">
+              <label for="reg-email">E-posta</label>
+              <input id="reg-email" name="email" type="email" autocomplete="email" required>
+            </div>
+            <div class="field">
+              <label for="reg-password">Parola</label>
+              <input id="reg-password" name="password" type="password" autocomplete="new-password" required minlength="8">
+              <div class="hint">En az 8 karakter, en az bir harf ve bir rakam.</div>
+            </div>
+            <button type="submit">Kayıt Ol</button>
+          </form>
+
+          <div class="demo-box">
+            <strong>Demo hesap:</strong> vatandas1@akillisehir.demo / Vatandas123!
+            <div class="actions"><button type="button" id="fill-demo" class="secondary">Demo bilgilerini doldur</button></div>
+          </div>
+        </div>
+
+        <div id="request-card" class="card hidden">
+          <h2>Yeni Talep / Şikâyet</h2>
+          <p class="muted small">Talebinizi yazın. Sistem, metne göre ilgili birimi ve aciliyeti otomatik belirler.</p>
+          <div id="request-alert"></div>
+          <form id="request-form" novalidate>
+            <div class="field">
+              <label for="req-title">Başlık</label>
+              <input id="req-title" name="title" required minlength="5" maxlength="150" placeholder="Ör. Sokağımızda su borusu patladı">
+            </div>
+            <div class="field">
+              <label for="req-desc">Açıklama</label>
+              <textarea id="req-desc" name="description" required minlength="10" maxlength="2000" placeholder="Sorunu, yerini ve ne zamandır devam ettiğini anlatın."></textarea>
+            </div>
+            <div class="row">
+              <div class="field">
+                <label for="req-district">İlçe</label>
+                <select id="req-district" name="district" required>
+                  <option value="Selçuklu">Selçuklu</option>
+                  <option value="Meram">Meram</option>
+                  <option value="Karatay">Karatay</option>
+                  <option value="Diğer">Diğer</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="req-neighborhood">Mahalle</label>
+                <input id="req-neighborhood" name="neighborhood" required minlength="2" maxlength="80" placeholder="Ör. Yazır">
+              </div>
+            </div>
+
+            <div id="prediction" class="prediction" aria-live="polite">
+              <div class="muted small" id="prediction-empty">Yazmaya başlayınca tahmini birim ve aciliyet burada görünür.</div>
+              <div id="prediction-body" class="hidden">
+                <div class="line">
+                  <span>Tahmini birim: <span id="pred-dept"></span></span>
+                  <span class="small muted" id="pred-conf"></span>
+                </div>
+                <div class="meter"><div id="pred-meter"></div></div>
+                <div class="line">
+                  <span>Aciliyet: <span id="pred-priority"></span></span>
+                  <span class="small muted" id="pred-source"></span>
+                </div>
+                <div class="alt-list" id="pred-alts"></div>
+              </div>
+            </div>
+
+            <button type="submit" id="submit-request">Talebi Gönder</button>
+          </form>
+          <div id="request-success" class="hidden"></div>
+        </div>
+      </section>
+
+      <!-- Sağ sütun: takip + taleplerim -->
+      <section class="grid">
+        <div class="card">
+          <h2>Talep Takibi</h2>
+          <form id="track-form" class="actions" novalidate>
+            <input id="track-code" placeholder="Ör. AST-2612-7K3P9Q" aria-label="Takip kodu" maxlength="32">
+            <button type="submit">Sorgula</button>
+          </form>
+          <div id="track-result" class="small"></div>
+        </div>
+
+        <div id="my-requests-card" class="card hidden">
+          <div class="actions spread">
+            <h2>Taleplerim</h2>
+            <button type="button" class="secondary" id="refresh-mine">Yenile</button>
+          </div>
+          <ul id="my-requests" class="list"></ul>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer>AkilliSehirTalep — bağımsız eğitim / portföy projesidir. Resmî bir kurumla bağlantısı yoktur.</footer>
+  <script type="module" src="/static/js/citizen.js"></script>
+</body>
+</html>

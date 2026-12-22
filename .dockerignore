@@ -1,0 +1,9 @@
+.venv
+.git
+.env
+data
+tests
+**/__pycache__
+.pytest_cache
+app/ml/artifacts/*.joblib
+*.md

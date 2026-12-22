@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AkıllıŞehir Talep — Personel Paneli</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">AkıllıŞehir Talep <span>| Yönetim Paneli</span></div>
+    <nav>
+      <a href="/">Vatandaş Ekranı</a>
+      <a href="/panel" class="active">Personel Paneli</a>
+      <a href="/docs">API</a>
+      <span id="user-chip" class="user-chip hidden"></span>
+      <button id="logout-btn" class="secondary hidden" type="button">Çıkış</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="login-card" class="card hidden">
+      <h2>Personel / Yönetici Girişi</h2>
+      <div id="login-alert"></div>
+      <form id="login-form" novalidate>
+        <div class="row">
+          <div class="field">
+            <label for="login-email">E-posta</label>
+            <input id="login-email" type="email" autocomplete="username" required>
+          </div>
+          <div class="field">
+            <label for="login-password">Parola</label>
+            <input id="login-password" type="password" autocomplete="current-password" required>
+          </div>
+        </div>
+        <button type="submit">Giriş Yap</button>
+      </form>
+      <div class="demo-box">
+        <strong>Demo hesaplar:</strong>
+        <div class="actions">
+          <button type="button" class="secondary" data-demo="admin@akillisehir.demo|Admin123!">Yönetici</button>
+          <button type="button" class="secondary" data-demo="koski.personel@akillisehir.demo|Personel123!">Su/Kanalizasyon personeli</button>
+          <button type="button" class="secondary" data-demo="ulasim.personel@akillisehir.demo|Personel123!">Ulaşım personeli</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="dashboard" class="hidden">
+      <div id="dash-alert"></div>
+      <div class="stats" id="stats"></div>
+
+      <div class="charts">
+        <div class="card chart">
+          <h3>Birim Bazlı Talep Dağılımı</h3>
+          <div id="chart-departments"></div>
+        </div>
+        <div class="card chart">
+          <h3>Durum ve Öncelik</h3>
+          <div id="chart-status"></div>
+          <div id="chart-priority"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <form id="filters" class="filters" novalidate>
+          <div class="field">
+            <label for="f-status">Durum</label>
+            <select id="f-status"><option value="">Tümü</option></select>
+          </div>
+          <div class="field">
+            <label for="f-priority">Öncelik</label>
+            <select id="f-priority"><option value="">Tümü</option></select>
+          </div>
+          <div class="field" id="f-department-wrap">
+            <label for="f-department">Birim</label>
+            <select id="f-department"><option value="">Tümü</option></select>
+          </div>
+          <div class="field">
+            <label for="f-search">Arama</label>
+            <input id="f-search" placeholder="Başlık, açıklama, kod, mahalle" maxlength="100">
+          </div>
+          <div class="actions">
+            <button type="submit">Filtrele</button>
+            <button type="button" class="secondary" id="f-reset">Temizle</button>
+          </div>
+        </form>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Takip Kodu</th><th>Başlık</th><th>Birim</th><th>Öncelik</th><th>Durum</th><th>ML Güveni</th><th>Tarih</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <div class="pager">
+          <span id="pager-info" class="muted"></span>
+          <span class="actions">
+            <button type="button" class="secondary" id="prev-page">‹ Önceki</button>
+            <button type="button" class="secondary" id="next-page">Sonraki ›</button>
+          </span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="detail-dialog" aria-labelledby="detail-title">
+    <div class="dialog-head">
+      <h2 id="detail-title">Talep Detayı</h2>
+      <button type="button" class="secondary" id="detail-close" aria-label="Kapat">Kapat</button>
+    </div>
+    <div class="dialog-body" id="detail-body"></div>
+  </dialog>
+
+  <footer>AkilliSehirTalep — bağımsız eğitim / portföy projesidir. Resmî bir kurumla bağlantısı yoktur.</footer>
+  <script type="module" src="/static/js/panel.js"></script>
+</body>
+</html>

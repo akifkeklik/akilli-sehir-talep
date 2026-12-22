@@ -11,7 +11,6 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
-from app.db.base import Base
 
 
 def _build_engine(database_url: str) -> Engine:
@@ -48,8 +47,28 @@ def get_db() -> Iterator[Session]:
         db.close()
 
 
+def alembic_config() -> Any:
+    from alembic.config import Config
+
+    from app.core.config import BASE_DIR
+
+    config = Config(str(BASE_DIR / "alembic.ini"))
+    config.set_main_option("script_location", str(BASE_DIR / "migrations"))
+    config.attributes["configure_logger"] = False  # uygulamanın log ayarlarını bozma
+    return config
+
+
 def init_db() -> None:
-    """Tabloları oluşturur (yoksa). Modeller import edilerek metadata'ya kaydedilir."""
+    """Veritabanını en son migration sürümüne getirir (alembic upgrade head).
+
+    Şema değişiklikleri `create_all` ile değil, sürümlü migration dosyalarıyla yapılır;
+    böylece üretimdeki veri kaybolmadan şema güncellenebilir.
+    """
+    from alembic import command
+
     import app.models  # noqa: F401
 
-    Base.metadata.create_all(bind=engine)
+    with engine.begin() as connection:
+        config = alembic_config()
+        config.attributes["connection"] = connection
+        command.upgrade(config, "head")

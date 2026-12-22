@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Path, Query, status
+from fastapi import APIRouter, Depends, Path, Query, status
 
 from app.api.deps import CitizenOnly, CurrentUser, RequestServiceDep, StaffOrAdmin
+from app.core.config import get_settings
+from app.core.rate_limit import rate_limit
 from app.models.enums import RequestPriority, RequestStatus
 from app.models.request import CitizenRequest
 from app.schemas.request import RequestCreate, RequestDetailOut, RequestOut, RequestPage, StatusUpdate, TrackOut
@@ -44,7 +46,12 @@ def list_requests(
     )
 
 
-@router.get("/track/{tracking_code}", response_model=TrackOut, summary="Takip koduyla sorgula (herkese açık)")
+@router.get(
+    "/track/{tracking_code}",
+    response_model=TrackOut,
+    summary="Takip koduyla sorgula (herkese açık)",
+    dependencies=[Depends(rate_limit("track", get_settings().rate_limit_track))],
+)
 def track_request(
     tracking_code: Annotated[str, Path(pattern=r"^[A-Za-z0-9-]{6,32}$")],
     service: RequestServiceDep,

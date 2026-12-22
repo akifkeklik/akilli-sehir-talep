@@ -47,6 +47,15 @@ class Settings(BaseSettings):
 
     seed_on_startup: bool = False
 
+    # Hız sınırları: "istek/saniye" biçiminde, istemci IP'si başına.
+    rate_limit_enabled: bool = True
+    rate_limit_login: str = "10/60"
+    rate_limit_register: str = "5/3600"
+    rate_limit_track: str = "30/60"
+    rate_limit_predict: str = "60/60"
+    # Sadece güvenilir bir reverse proxy (nginx vb.) arkasındaysa true yapın.
+    trust_proxy_headers: bool = False
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]

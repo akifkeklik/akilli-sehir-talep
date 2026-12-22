@@ -34,6 +34,7 @@ class AppError(Exception):
         super().__init__(message)
         self.message = message
         self.details = details
+        self.headers: dict[str, str] = {}
 
 
 class BusinessRuleError(AppError):
@@ -69,6 +70,7 @@ _DEFAULT_CODES: dict[int, str] = {
     405: "METHOD_NOT_ALLOWED",
     409: "CONFLICT",
     422: "VALIDATION_ERROR",
+    429: "RATE_LIMITED",
     500: "INTERNAL_ERROR",
 }
 
@@ -91,7 +93,9 @@ def error_body(status_code: int, code: str, message: str, details: Any, path: st
 
 async def _app_error_handler(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, AppError)
-    headers = {"WWW-Authenticate": "Bearer"} if exc.status_code == 401 else None
+    headers = dict(exc.headers)
+    if exc.status_code == 401:
+        headers["WWW-Authenticate"] = "Bearer"
     return JSONResponse(
         status_code=exc.status_code,
         content=error_body(exc.status_code, exc.code, exc.message, exc.details, request.url.path),

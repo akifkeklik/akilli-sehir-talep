@@ -27,6 +27,7 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
+from app.core.rate_limit import reset_all_limiters  # noqa: E402
 from app.db.base import Base  # noqa: E402
 from app.db.seed import seed_reference_data  # noqa: E402
 from app.db.session import SessionLocal, engine  # noqa: E402
@@ -57,10 +58,12 @@ def classifier() -> RequestClassifier:
 def _fresh_database(classifier: RequestClassifier) -> Iterator[None]:
     import app.models  # noqa: F401
 
+    # Hız için create_all; migration'ların modellerle uyumu test_migrations.py'de ayrıca doğrulanır.
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     with SessionLocal() as session:
         seed_reference_data(session)
+    reset_all_limiters()  # her test hız sınırı sayaçları sıfırken başlar
     yield
 
 

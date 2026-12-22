@@ -40,7 +40,8 @@ Hiçbir ücretli veya harici API kullanılmaz. Model tamamen lokal çalışır.
 | ML | scikit-learn (TF-IDF + LogisticRegression), joblib |
 | Güvenlik | JWT (PyJWT), bcrypt, RBAC, CORS, CSP ve güvenlik başlıkları |
 | Arayüz | HTML + CSS + Vanilla JS (ES modules), kütüphanesiz inline SVG grafikler |
-| Test | pytest + FastAPI TestClient (66 test) |
+| Migration | Alembic (sürümlü şema değişiklikleri) |
+| Test | pytest + FastAPI TestClient (79 test) |
 | Dağıtım | Dockerfile + docker-compose (API + PostgreSQL 16) |
 
 ## 3. Mimari
@@ -84,7 +85,7 @@ app/
 ├── api/
 │   ├── deps.py            # DI: oturum, kullanıcı, rol kontrolü, servis fabrikaları
 │   └── routers/           # İnce HTTP katmanı (iş kuralı içermez)
-├── core/                  # config (.env), security (JWT, bcrypt), exceptions, middleware
+├── core/                  # config (.env), security (JWT, bcrypt), exceptions, middleware, rate_limit
 ├── db/                    # engine/session, Base, seed
 ├── models/                # SQLAlchemy ORM modelleri + enum ve durum makinesi
 ├── schemas/               # Pydantic giriş/çıkış şemaları
@@ -92,6 +93,7 @@ app/
 ├── services/              # İş kuralları, yetki kontrolleri, transaction sınırları
 ├── ml/                    # Eğitim verisi, sınıflandırıcı, model kayıt defteri
 └── main.py                # Uygulama fabrikası
+migrations/                # Alembic: env.py + versions/0001_initial_schema.py
 frontend/                  # index.html (vatandaş), panel.html (personel), css/, js/
 scripts/                   # train_model.py, seed.py
 tests/                     # pytest
@@ -204,7 +206,7 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"   # çıktıyı JWT
 # 3) Modeli eğit (accuracy + karışıklık matrisi yazdırır)
 python -m scripts.train_model
 
-# 4) Tabloları oluştur ve demo veriyi yükle
+# 4) Migration'ları uygula (alembic upgrade head) ve demo veriyi yükle
 python -m scripts.seed
 
 # 5) Sunucuyu başlat
@@ -239,13 +241,27 @@ DATABASE_URL=postgresql+psycopg2://kullanici:sifre@localhost:5432/akillisehir
 
 Kod değişikliği gerekmez. Tüm sorgular ORM üzerinden üretilir.
 
-### 4.4 Testler
+### 4.4 Veritabanı migration'ları (Alembic)
+
+Uygulama açılışında ve `scripts.seed` içinde `alembic upgrade head` otomatik çalışır. Elle kullanım:
+
+```bash
+alembic current                                  # veritabanı hangi sürümde?
+alembic revision --autogenerate -m "aciklama"    # modeli değiştirdikten sonra yeni migration üret
+alembic upgrade head                             # en son sürüme yükselt
+alembic downgrade -1                             # bir adım geri al
+alembic upgrade head --sql                       # SQL'i çalıştırmadan göster (DBA incelemesi için)
+```
+
+Bağlantı adresi `alembic.ini` içinde tutulmaz; `.env` dosyasındaki `DATABASE_URL` kullanılır. `test_migrations.py`, migration'ların modellerle birebir aynı şemayı ürettiğini doğrular.
+
+### 4.5 Testler
 
 ```bash
 pytest -q
 ```
 
-### 4.5 Demo hesaplar
+### 4.6 Demo hesaplar
 
 > Yalnızca yerel demo içindir. Gerçek bir ortamda kullanılmamalıdır.
 
@@ -307,6 +323,7 @@ Tüm uç noktalar `/api/v1` altındadır (`/health` hariç).
 | 403 | Rol veya birim yetkisi yok |
 | 404 | Kayıt yok ya da vatandaşın görme yetkisi yok |
 | 409 | Aynı e-posta ile kayıt |
+| 429 | Hız sınırı aşıldı. `Retry-After` başlığı ne kadar bekleneceğini söyler |
 | 422 | Doğrulama hatası (eksik/uzun alan, bilinmeyen alan, bozuk JSON) |
 | 500 | Beklenmeyen hata. Ayrıntı yalnızca sunucu loguna yazılır |
 
@@ -364,6 +381,16 @@ curl -X POST localhost:8000/api/v1/ml/predict \
 - **Doğrulama**: Pydantic ile alan uzunlukları, enum değerleri, sayfa boyutu üst sınırı (100) ve takip kodu biçimi (regex) kontrol edilir.
 - **Gizli bilgiler**: Tümü `.env` dosyasından okunur ve `.env` git'e eklenmez. Production ortamında `JWT_SECRET_KEY` boşsa veya 32 karakterden kısaysa uygulama açılmaz.
 - **CORS**: Yalnızca `.env` içinde listelenen origin'lere izin verilir. Cookie kullanılmaz, token `Authorization` başlığında taşınır.
+- **Rate limiting (kayan pencere)**: Her IP için son N saniyedeki istek zamanları tutulur ve limit aşılınca `429` + `Retry-After` döner. Ek kütüphane kullanılmadı (`app/core/rate_limit.py`).
+
+  | Uç nokta | Varsayılan limit | Neden |
+  |---|---|---|
+  | `POST /auth/login` | 10 / dakika | Parola deneme (brute force) saldırısı |
+  | `POST /auth/register` | 5 / saat | Sahte hesap yağmuru |
+  | `GET /requests/track/{kod}` | 30 / dakika | Takip kodu tahmin etme (enumeration) |
+  | `POST /ml/predict` | 60 / dakika | CPU harcayan uç noktanın kötüye kullanımı |
+
+  Sayaçlar süreç belleğindedir. Birden fazla sunucu çalıştırılırsa Redis gibi ortak bir depoya taşınmalıdır.
 
 ### ML pipeline
 
@@ -394,13 +421,15 @@ flowchart LR
 
 ## 7. Testler
 
-`pytest -q` sonucu: **66 passed**.
+`pytest -q` sonucu: **79 passed**.
 
 | Dosya | Kapsam |
 |---|---|
 | `test_auth.py` | Kayıt, mükerrer e-posta (409), rol enjeksiyonu (422), zayıf parola, giriş, hatalı şifre (401), kullanıcı numaralandırma, sahte/süresi dolmuş token, 403 senaryoları |
 | `test_requests.py` | Oluşturma ve otomatik yönlendirme, rol bazlı listeleme, filtre ve sayfalama, IDOR (404), başka birim (403), durum geçişleri ve log, geçersiz geçiş (400), **transaction rollback**, herkese açık takip, analitik |
 | `test_ml.py` | "su borusu patladı" → KOSKI, "otobüs gecikti" → ULASIM ve diğer birimler, kural önceliği, Türkçe normalizasyon, CV doğruluk eşiği, kaydet/yükle, `/ml/predict` |
+| `test_rate_limit.py` | Kayan pencere algoritması (sahte saat ile), login'de 429 + Retry-After, takip kodu sınırı, kapatma ayarı |
+| `test_migrations.py` | `upgrade head` tüm tabloları kuruyor mu, migration'lar modellerle birebir aynı mı, `downgrade` çalışıyor mu |
 | `test_security.py` | Login, arama ve takip kodunda SQL Injection denemeleri, LIKE kaçışlama, XSS payload, güvenlik başlıkları, 422 formatı, bilinmeyen alanlar, bozuk JSON, parola hash'i |
 
 Testler geçici bir SQLite veritabanında çalışır, her test temiz tablolarla başlar ve gerçek veritabanına dokunulmaz.
@@ -412,8 +441,7 @@ Testler geçici bir SQLite veritabanında çalışır, her test temiz tablolarla
 ## 8. Bilinen Sınırlamalar ve Geliştirme Fikirleri
 
 - Personelin yanlış yönlendirilen talebi başka birime aktarması (re-routing) ve bu düzeltmelerle modelin yeniden eğitilmesi
-- Giriş ve takip uç noktalarına rate limiting
+- Rate limiting sayaçlarının Redis'e taşınması (çoklu sunucu için)
 - Refresh token ve token iptal listesi
-- Alembic ile versiyonlu migration (şu an `create_all` kullanılıyor)
 - Fotoğraf ekleme ve harita üzerinde konum seçimi
 - Öncelik modeli için daha fazla etiketli veri

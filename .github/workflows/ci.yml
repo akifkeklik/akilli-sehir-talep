@@ -22,6 +22,15 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.12", "3.13"]
+    # Redis'e özel testler gerçek bir Redis'e karşı çalışır.
+    services:
+      redis:
+        image: redis:8-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      TEST_REDIS_URL: redis://localhost:6379/15
     steps:
       - uses: actions/checkout@v7
 
@@ -38,7 +47,7 @@ jobs:
         run: python -m scripts.train_model
 
       - name: Run tests
-        run: pytest -q
+        run: pytest -q -rs
 
   docker:
     name: Docker + PostgreSQL smoke test
@@ -53,6 +62,7 @@ jobs:
           {
             echo "JWT_SECRET_KEY=$(openssl rand -hex 32)"
             echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)"
+            echo "METRICS_TOKEN=$(openssl rand -hex 16)"
           } > .env
 
       - name: Build and start (waits for healthchecks)
@@ -69,6 +79,46 @@ jobs:
           TOTAL=$(curl -fsS http://localhost:8000/api/v1/requests -H "Authorization: Bearer $TOKEN" | jq .total)
           echo "Seeded requests: $TOTAL"
           test "$TOTAL" -eq 18
+
+      - name: Refresh token rotation
+        run: |
+          LOGIN=$(curl -fsS -X POST http://localhost:8000/api/v1/auth/login \
+            -H 'Content-Type: application/json' \
+            -d '{"email":"vatandas1@akillisehir.demo","password":"Vatandas123!"}')
+          OLD=$(echo "$LOGIN" | jq -r .refresh_token)
+          NEW=$(curl -fsS -X POST http://localhost:8000/api/v1/auth/refresh \
+            -H 'Content-Type: application/json' -d "{\"refresh_token\":\"$OLD\"}" | jq -r .refresh_token)
+          test -n "$NEW" && test "$NEW" != "$OLD"
+          REUSE=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8000/api/v1/auth/refresh \
+            -H 'Content-Type: application/json' -d "{\"refresh_token\":\"$OLD\"}")
+          echo "Reused old refresh token -> $REUSE"
+          test "$REUSE" -eq 401
+
+      - name: Metrics endpoint requires token
+        run: |
+          source .env
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/metrics)" -eq 401
+          curl -fsS http://localhost:8000/metrics -H "Authorization: Bearer $METRICS_TOKEN" \
+            | grep -E '^http_requests_total\{.*route="/api/v1/auth/login"'
+
+      - name: Rate limit counters live in Redis
+        run: |
+          for i in $(seq 1 10); do
+            curl -s -o /dev/null -X POST http://localhost:8000/api/v1/auth/login \
+              -H 'Content-Type: application/json' -d '{"email":"yok@akillisehir.demo","password":"yanlis"}'
+          done
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8000/api/v1/auth/login \
+            -H 'Content-Type: application/json' -d '{"email":"yok@akillisehir.demo","password":"yanlis"}')
+          echo "11th login attempt -> $CODE"
+          test "$CODE" -eq 429
+          KEYS=$(docker compose exec -T redis redis-cli --scan --pattern 'rl:login:*')
+          echo "Redis keys: $KEYS"
+          test -n "$KEYS"
+          curl -fsS http://localhost:8000/health | jq -e '.rate_limit_store == "redis"'
+
+      - name: Logs are JSON with request ids
+        run: |
+          docker compose logs api --no-log-prefix | grep '"logger": "akillisehir.access"' | tail -3 | jq -e '.request_id'
 
       - name: Show logs on failure
         if: failure()

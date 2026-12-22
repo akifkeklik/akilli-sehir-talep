@@ -4,6 +4,7 @@
 
 const API = "/api/v1";
 const TOKEN_KEY = "ast_token";
+const REFRESH_KEY = "ast_refresh";
 const USER_KEY = "ast_user";
 
 export const STATUS_LABELS = { NEW: "Yeni", IN_PROGRESS: "İşlemde", RESOLVED: "Çözüldü", REJECTED: "Reddedildi" };
@@ -23,20 +24,46 @@ export class ApiError extends Error {
 
 export const session = {
   get token() { return sessionStorage.getItem(TOKEN_KEY); },
+  get refreshToken() { return sessionStorage.getItem(REFRESH_KEY); },
   get user() {
     try { return JSON.parse(sessionStorage.getItem(USER_KEY) || "null"); } catch { return null; }
   },
   save(tokenResponse) {
     sessionStorage.setItem(TOKEN_KEY, tokenResponse.access_token);
+    sessionStorage.setItem(REFRESH_KEY, tokenResponse.refresh_token);
     sessionStorage.setItem(USER_KEY, JSON.stringify(tokenResponse.user));
   },
   clear() {
     sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(REFRESH_KEY);
     sessionStorage.removeItem(USER_KEY);
   },
 };
 
-export async function api(path, { method = "GET", body, auth = true } = {}) {
+// Access token 15 dakikada dolar. Bir istek 401 alırsa refresh token ile sessizce yeni token
+// alınır ve istek bir kez tekrarlanır; kullanıcı oturumun yenilendiğini fark etmez.
+// Aynı anda birden fazla istek 401 alırsa yalnızca tek bir yenileme isteği gönderilir.
+let refreshInFlight = null;
+
+async function refreshSession() {
+  const refreshToken = session.refreshToken;
+  if (!refreshToken) return false;
+  refreshInFlight ??= fetch(API + "/auth/refresh", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  })
+    .then(async (response) => {
+      if (!response.ok) return false;
+      session.save(await response.json());
+      return true;
+    })
+    .catch(() => false)
+    .finally(() => { refreshInFlight = null; });
+  return refreshInFlight;
+}
+
+export async function api(path, { method = "GET", body, auth = true, retried = false } = {}) {
   const headers = { Accept: "application/json" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (auth && session.token) headers.Authorization = `Bearer ${session.token}`;
@@ -48,10 +75,25 @@ export async function api(path, { method = "GET", body, auth = true } = {}) {
   });
   const data = response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok) {
-    if (response.status === 401 && auth) session.clear();
+    if (response.status === 401 && auth) {
+      if (!retried && (await refreshSession())) return api(path, { method, body, auth, retried: true });
+      session.clear();
+    }
     throw new ApiError(response.status, data);
   }
   return data;
+}
+
+/** Sunucuda refresh token zincirini iptal eder, sonra yereldeki oturumu siler. */
+export async function logout() {
+  const refreshToken = session.refreshToken;
+  session.clear();
+  if (!refreshToken) return;
+  await fetch(API + "/auth/logout", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  }).catch(() => {});
 }
 
 /** Güvenli element üretici: metinler daima textContent ile eklenir. */

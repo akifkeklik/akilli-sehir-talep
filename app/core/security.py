@@ -1,7 +1,9 @@
-"""Parola hashleme (bcrypt) ve JWT üretme/doğrulama."""
+"""Parola hashleme (bcrypt), JWT access token ve opak refresh token yardımcıları."""
 
 from __future__ import annotations
 
+import hashlib
+import secrets
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from typing import Any
@@ -74,3 +76,22 @@ def decode_access_token(token: str) -> dict[str, Any]:
     if payload.get("type") != "access":
         raise UnauthorizedError("Geçersiz token türü.")
     return payload
+
+
+def new_refresh_token() -> str:
+    """Rastgele, tahmin edilemez opak token (JWT değil; içinde bilgi taşımaz)."""
+    return secrets.token_urlsafe(48)
+
+
+def hash_token(token: str) -> str:
+    """Refresh token veritabanına özet olarak yazılır.
+
+    bcrypt yerine SHA-256 yeterlidir: token zaten 384 bit rastgeledir, kaba kuvvetle bulunamaz.
+    Hızlı ve deterministik olduğu için özet üzerinden doğrudan arama yapılabilir.
+    """
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def as_utc(value: datetime) -> datetime:
+    """SQLite saat dilimi bilgisini saklamaz; okunan değeri UTC kabul ederiz."""
+    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)

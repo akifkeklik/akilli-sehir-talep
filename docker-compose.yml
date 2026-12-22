@@ -18,16 +18,32 @@ services:
       timeout: 3s
       retries: 10
 
+  # Hız sınırı sayaçları: birden fazla api kopyası çalışsa da hepsi aynı sayacı görür.
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]  # sayaçlar geçici, diske yazılmaz
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   api:
     build: .
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       ENVIRONMENT: production
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-akillisehir}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-akillisehir}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY .env dosyasında tanımlanmalı}
-      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-60}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-15}
+      REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-7}
+      REDIS_URL: redis://redis:6379/0
+      LOG_FORMAT: json
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8000}
     ports:
       - "8000:8000"

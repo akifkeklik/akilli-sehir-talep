@@ -38,11 +38,13 @@ Hiçbir ücretli veya harici API kullanılmaz. Model tamamen lokal çalışır.
 | API | Python 3.12+, FastAPI, Pydantic v2 |
 | Veri erişimi | SQLAlchemy 2.x ORM. Varsayılan SQLite, `.env` ile PostgreSQL |
 | ML | scikit-learn (TF-IDF + LogisticRegression), joblib |
-| Güvenlik | JWT (PyJWT), bcrypt, RBAC, CORS, CSP ve güvenlik başlıkları |
+| Güvenlik | JWT access token + refresh token rotation, bcrypt, RBAC, CORS, CSP ve güvenlik başlıkları |
+| Hız sınırı | Kayan pencere algoritması; tek sunucuda bellek, çoklu sunucuda Redis |
+| Gözlemlenebilirlik | JSON loglar + request ID, Prometheus `/metrics`, liveness/readiness uçları |
 | Arayüz | HTML + CSS + Vanilla JS (ES modules), kütüphanesiz inline SVG grafikler |
 | Migration | Alembic (sürümlü şema değişiklikleri) |
-| Test | pytest + FastAPI TestClient (79 test) |
-| Dağıtım | Dockerfile + docker-compose (API + PostgreSQL 16) |
+| Test | pytest + FastAPI TestClient (104 test) |
+| Dağıtım | Dockerfile + docker-compose (API + PostgreSQL 16 + Redis 8) |
 
 ## 3. Mimari
 
@@ -218,16 +220,19 @@ uvicorn app.main:app --reload
 | http://localhost:8000 | Vatandaş ekranı (talep oluşturma, canlı tahmin, takip) |
 | http://localhost:8000/panel | Personel / yönetici paneli |
 | http://localhost:8000/docs | Swagger UI (sağ üstteki **Authorize** ile token girin) |
-| http://localhost:8000/health | Sağlık kontrolü |
+| http://localhost:8000/health | Hazırlık kontrolü (veritabanı, model, hız sınırı deposu) |
+| http://localhost:8000/metrics | Prometheus metrikleri |
 
 > Model dosyası yoksa uygulama ilk açılışta modeli otomatik eğitir. `train_model` adımı yalnızca metrikleri görmek içindir.
 
 ### 4.2 Docker (PostgreSQL)
 
 ```bash
-cp .env.example .env      # JWT_SECRET_KEY ve POSTGRES_PASSWORD değerlerini doldurun
+cp .env.example .env      # JWT_SECRET_KEY, POSTGRES_PASSWORD ve METRICS_TOKEN değerlerini doldurun
 docker compose up --build
 ```
+
+Compose üç servis açar: `api`, `db` (PostgreSQL) ve `redis` (hız sınırı sayaçları). Docker'da loglar JSON formatındadır.
 
 Model imaj oluşturulurken eğitilir. Konteyner açılışında seed çalışır. Seed idempotenttir: tekrar açılışta veriyi çoğaltmaz.
 
@@ -275,12 +280,14 @@ pytest -q
 
 ## 5. REST API
 
-Tüm uç noktalar `/api/v1` altındadır (`/health` hariç).
+Tüm uç noktalar `/api/v1` altındadır (`/health`, `/health/live` ve `/metrics` hariç).
 
 | Metot | Yol | Yetki | Açıklama |
 |---|---|---|---|
 | POST | `/auth/register` | Herkese açık | Vatandaş kaydı. Rol her zaman `CITIZEN` |
-| POST | `/auth/login` | Herkese açık | JWT access token döner |
+| POST | `/auth/login` | Herkese açık | 15 dakikalık access token + 7 günlük refresh token döner |
+| POST | `/auth/refresh` | Refresh token | Yeni token çifti verir, eskisini iptal eder (rotation) |
+| POST | `/auth/logout` | Refresh token | Oturum zincirini iptal eder (`204`) |
 | GET | `/auth/me` | Giriş yapmış | Oturumdaki kullanıcı |
 | GET | `/departments` | Herkese açık | Birim listesi |
 | POST | `/requests` | CITIZEN | Talep oluşturur. ML birim ve öncelik tahmini yapar, takip kodu üretir |
@@ -290,7 +297,9 @@ Tüm uç noktalar `/api/v1` altındadır (`/health` hariç).
 | PATCH | `/requests/{id}/status` | STAFF (kendi birimi) / ADMIN | Durum günceller. Log kaydı aynı transaction'da yazılır |
 | POST | `/ml/predict` | Giriş yapmış | Metinden birim, öncelik, güven skoru ve alternatifler |
 | GET | `/analytics/summary` | STAFF / ADMIN | Birim, durum ve öncelik bazlı özet. Personel yalnızca kendi birimini görür |
-| GET | `/health` | Herkese açık | Veritabanı ve model durumu |
+| GET | `/health/live` | Herkese açık | Canlılık: süreç ayakta mı |
+| GET | `/health` | Herkese açık | Hazırlık: veritabanı, model ve hız sınırı deposu |
+| GET | `/metrics` | `METRICS_TOKEN` (tanımlıysa) | Prometheus formatında metrikler |
 
 **Görünürlük kuralları**
 
@@ -370,6 +379,11 @@ curl -X POST localhost:8000/api/v1/ml/predict \
 
 ### Kimlik doğrulama ve yetkilendirme
 - **JWT** (HS256): `sub`, `role`, `type`, `iat`, `exp` alanları taşınır. Algoritma listesi sabittir, `alg=none` saldırısı mümkün değildir. Süresi dolmuş veya imzası bozuk token `401` döner.
+- **Refresh token rotation**: Access token 15 dakikada dolar. Refresh token rastgele ve opak bir değerdir (JWT değildir), veritabanında yalnızca SHA-256 özeti saklanır (`refresh_tokens` tablosu).
+  - Her `/auth/refresh` çağrısında eski token iptal edilir, yenisi verilir.
+  - İptal edilmiş bir token tekrar gelirse token çalınmış demektir: aynı girişten türeyen tüm zincir (`family_id`) iptal edilir, kullanıcı yeniden giriş yapar. Diğer cihazlardaki oturumlar etkilenmez.
+  - `/auth/logout` zinciri sunucuda kapatır. Arayüz 401 aldığında sessizce yeniler ve isteği bir kez tekrarlar.
+  - Demo arayüzü token'ları `sessionStorage`'da tutar. Gerçek bir sistemde refresh token `HttpOnly` + `Secure` + `SameSite=Strict` cookie'de tutulmalıdır; böylece JavaScript, dolayısıyla XSS, ona erişemez.
 - **bcrypt** (cost 12): Parolalar tuzlanmış hash olarak saklanır. 72 bayt sınırı açıkça doğrulanır, sessizce kesilmez.
 - **Zamanlama saldırısı önlemi**: Kayıtlı olmayan e-postada da hash karşılaştırması yapılır ve aynı hata mesajı döner. Böylece "bu e-posta kayıtlı mı?" sorusu yanıttan anlaşılamaz.
 - **RBAC**: `require_roles(...)` dependency'si rol kontrolünü yapar. Birim kapsamı servis katmanında uygulanır ve istemci değiştiremez.
@@ -381,7 +395,7 @@ curl -X POST localhost:8000/api/v1/ml/predict \
 - **Doğrulama**: Pydantic ile alan uzunlukları, enum değerleri, sayfa boyutu üst sınırı (100) ve takip kodu biçimi (regex) kontrol edilir.
 - **Gizli bilgiler**: Tümü `.env` dosyasından okunur ve `.env` git'e eklenmez. Production ortamında `JWT_SECRET_KEY` boşsa veya 32 karakterden kısaysa uygulama açılmaz.
 - **CORS**: Yalnızca `.env` içinde listelenen origin'lere izin verilir. Cookie kullanılmaz, token `Authorization` başlığında taşınır.
-- **Rate limiting (kayan pencere)**: Her IP için son N saniyedeki istek zamanları tutulur ve limit aşılınca `429` + `Retry-After` döner. Ek kütüphane kullanılmadı (`app/core/rate_limit.py`).
+- **Rate limiting (kayan pencere)**: Her IP için son N saniyedeki istek zamanları tutulur ve limit aşılınca `429` + `Retry-After` döner. Algoritma `app/core/rate_limit.py` içindedir, hazır bir limiter kütüphanesi kullanılmadı.
 
   | Uç nokta | Varsayılan limit | Neden |
   |---|---|---|
@@ -389,8 +403,31 @@ curl -X POST localhost:8000/api/v1/ml/predict \
   | `POST /auth/register` | 5 / saat | Sahte hesap yağmuru |
   | `GET /requests/track/{kod}` | 30 / dakika | Takip kodu tahmin etme (enumeration) |
   | `POST /ml/predict` | 60 / dakika | CPU harcayan uç noktanın kötüye kullanımı |
+  | `POST /auth/refresh`, `/auth/logout` | 30 / dakika | Token deneme |
 
-  Sayaçlar süreç belleğindedir. Birden fazla sunucu çalıştırılırsa Redis gibi ortak bir depoya taşınmalıdır.
+  **Sayaçlar nerede?** `REDIS_URL` boşsa süreç belleğinde. Tanımlıysa Redis'te, böylece tüm sunucular aynı sayacı paylaşır.
+  - Redis tarafında her anahtar bir *sorted set*'tir. Sayma işi bir Lua betiğiyle Redis içinde **atomik** yapılır; iki sunucu aynı anda sayıp limiti aşamaz.
+  - Zaman Redis'in kendi saatinden alınır, sunucu saatleri farklı olsa da sonuç değişmez.
+  - Anahtarlar pencere süresi sonunda kendiliğinden silinir.
+  - Redis'e ulaşılamazsa istekler engellenmez, o sunucu geçici olarak kendi belleğinde sayar (*fail-open + yedek*). Böylece Redis arızası sistemi durdurmaz, ama koruma da tamamen kalkmaz.
+
+### Gözlemlenebilirlik (loglama ve izleme)
+- **Request ID**: Her isteğe benzersiz bir kimlik verilir. Kimlik `X-Request-ID` yanıt başlığına, hata gövdesine (`request_id`) ve o isteğin tüm log satırlarına yazılır. Vatandaşın ilettiği tek bir kimlikle ilgili tüm loglar bulunur. Dışarıdan gelen kimlik yalnızca güvenli bir biçimdeyse kabul edilir (log enjeksiyonuna karşı).
+- **Yapılandırılmış log**: `LOG_FORMAT=json` iken her satır tek bir JSON nesnesidir (`ts`, `level`, `logger`, `message`, `request_id` ve bağlam alanları). ELK, Loki gibi araçlar alanlara göre filtreleyebilir. Geliştirmede okunaklı metin formatı kullanılır.
+- **Kişisel veri loglanmaz**: Talep başlığı, açıklaması ve adres loga yazılmaz; yalnızca takip kodu, birim ve öncelik yazılır (KVKK).
+- **Prometheus `/metrics`**:
+
+  | Metrik | Ne için |
+  |---|---|
+  | `http_requests_total{method,route,status}` | Trafik ve hata oranı (ör. 5xx yüzdesi) |
+  | `http_request_duration_seconds` (histogram) | Yanıt süresi, p95/p99 gecikme |
+  | `akillisehir_auth_events_total{event}` | Başarılı/başarısız giriş, refresh, token hırsızlığı tespiti |
+  | `akillisehir_rate_limited_total{limiter}` | Saldırı belirtisi |
+  | `akillisehir_citizen_requests_created_total{department,priority}` | Birim ve öncelik bazında iş yükü |
+
+  - Etiketlerde gerçek URL değil route şablonu kullanılır (`/api/v1/requests/{request_id}`). Böylece her ID yeni bir zaman serisi açmaz (*cardinality explosion*).
+  - `METRICS_TOKEN` tanımlıysa `/metrics` için `Authorization: Bearer <token>` gerekir.
+- **Sağlık uçları**: `/health/live` yalnızca sürecin ayakta olduğunu söyler; başarısızsa orkestratör süreci yeniden başlatır. `/health` veritabanı ve modeli kontrol eder; başarısızsa (`503`) yük dengeleyici o sunucuya trafik göndermez.
 
 ### ML pipeline
 
@@ -421,7 +458,7 @@ flowchart LR
 
 ## 7. Testler
 
-`pytest -q` sonucu: **79 passed**.
+`pytest -q` sonucu: **101 passed, 3 skipped**. Atlanan 3 test gerçek Redis ister (`TEST_REDIS_URL`); CI'da Redis servisiyle çalışır, orada **104 passed** olur.
 
 | Dosya | Kapsam |
 |---|---|
@@ -430,18 +467,27 @@ flowchart LR
 | `test_ml.py` | "su borusu patladı" → KOSKI, "otobüs gecikti" → ULASIM ve diğer birimler, kural önceliği, Türkçe normalizasyon, CV doğruluk eşiği, kaydet/yükle, `/ml/predict` |
 | `test_rate_limit.py` | Kayan pencere algoritması (sahte saat ile), login'de 429 + Retry-After, takip kodu sınırı, kapatma ayarı |
 | `test_migrations.py` | `upgrade head` tüm tabloları kuruyor mu, migration'lar modellerle birebir aynı mı, `downgrade` çalışıyor mu |
+| `test_refresh_tokens.py` | Rotation, eski token tekrar kullanılınca zincirin iptali, diğer cihazların etkilenmemesi, logout, süre dolumu, hash'li saklama, refresh token'ın access token yerine kullanılamaması |
+| `test_redis_rate_limit.py` | Gerçek Redis'te limit ve Retry-After, **iki sunucunun aynı sayacı paylaşması**, anahtar süresi, Redis kapalıyken bellek yedeğine düşme |
+| `test_observability.py` | Request ID üretimi ve doğrulaması, hata gövdesinde request ID, JSON log formatı, route şablonlu metrikler, giriş hatası sayacı, metrik token koruması, liveness/readiness |
 | `test_security.py` | Login, arama ve takip kodunda SQL Injection denemeleri, LIKE kaçışlama, XSS payload, güvenlik başlıkları, 422 formatı, bilinmeyen alanlar, bozuk JSON, parola hash'i |
 
 Testler geçici bir SQLite veritabanında çalışır, her test temiz tablolarla başlar ve gerçek veritabanına dokunulmaz.
 
 **Sürekli entegrasyon (GitHub Actions):** Her push ve PR'da iki iş çalışır:
-1. **Tests**: Python 3.12 ve 3.13 üzerinde model eğitimi ve `pytest`.
-2. **Docker + PostgreSQL**: `docker compose up` ile imaj oluşturulur ve PostgreSQL üzerinde açılır. Ardından `/health`, giriş ve seed verisinin (18 talep) yüklendiği doğrulanır.
+1. **Tests**: Python 3.12 ve 3.13 üzerinde, yanında gerçek bir Redis servisiyle model eğitimi ve `pytest`.
+2. **Docker + PostgreSQL + Redis**: `docker compose up` ile üç servis açılır. Ardından şunlar doğrulanır:
+   - `/health`, giriş ve seed verisi (18 talep)
+   - Refresh token rotation ve eski token'ın reddi
+   - `/metrics`'in token istemesi
+   - 11. hatalı girişte `429` ve sayaçların gerçekten Redis'te olması
+   - Logların JSON formatında ve request ID içermesi
 
 ## 8. Bilinen Sınırlamalar ve Geliştirme Fikirleri
 
 - Personelin yanlış yönlendirilen talebi başka birime aktarması (re-routing) ve bu düzeltmelerle modelin yeniden eğitilmesi
-- Rate limiting sayaçlarının Redis'e taşınması (çoklu sunucu için)
-- Refresh token ve token iptal listesi
+- Refresh token'ın `HttpOnly` cookie'ye taşınması (arayüz şu an `sessionStorage` kullanıyor)
+- Grafana panosu ve alarm kuralları (metrikler hazır, görselleştirme yok)
+- Çok worker'lı çalıştırmada Prometheus multiprocess modu
 - Fotoğraf ekleme ve harita üzerinde konum seçimi
 - Öncelik modeli için daha fazla etiketli veri

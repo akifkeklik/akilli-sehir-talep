@@ -6,7 +6,8 @@ Tüm hatalar şu biçimde döner:
       "success": false,
       "status": 404,
       "error": {"code": "NOT_FOUND", "message": "Talep bulunamadı", "details": null},
-      "path": "/api/v1/requests/99"
+      "path": "/api/v1/requests/99",
+      "request_id": "3f2c..."   # aynı değer X-Request-ID başlığında ve loglarda
     }
 """
 
@@ -20,6 +21,8 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.core.logging import request_id_var
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +91,7 @@ def error_body(status_code: int, code: str, message: str, details: Any, path: st
         "status": status_code,
         "error": {"code": code, "message": message, "details": details},
         "path": path,
+        "request_id": request_id_var.get(),
     }
 
 

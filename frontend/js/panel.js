@@ -1,5 +1,5 @@
 import {
-  api, clear, deptBadge, el, errorMessage, formatDate, percent, priorityBadge, PRIORITY_LABELS,
+  api, clear, logout, deptBadge, el, errorMessage, formatDate, percent, priorityBadge, PRIORITY_LABELS,
   renderTimeline, ROLE_LABELS, session, showAlert, statusBadge, STATUS_LABELS,
 } from "./api.js";
 
@@ -114,8 +114,8 @@ $("login-form").addEventListener("submit", async (event) => {
   }
 });
 
-$("logout-btn").addEventListener("click", () => {
-  session.clear();
+$("logout-btn").addEventListener("click", async () => {
+  await logout();
   location.reload();
 });
 

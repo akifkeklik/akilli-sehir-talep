@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import math
 import secrets
 from datetime import datetime
@@ -7,6 +8,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import BusinessRuleError, ForbiddenError, NotFoundError
+from app.core.metrics import REQUESTS_CREATED
 from app.db.base import utcnow
 from app.models.enums import ALLOWED_TRANSITIONS, RequestPriority, RequestStatus, UserRole
 from app.models.request import CitizenRequest, RequestLog
@@ -17,6 +19,8 @@ from app.schemas.request import RequestCreate, RequestPage, RequestOut, TrackOut
 from app.services.classification_service import ClassificationService
 
 # Karışabilecek karakterler (0/O, 1/I) çıkarıldı: telefonda okunması kolay.
+logger = logging.getLogger(__name__)
+
 _CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 STATUS_LABELS: dict[RequestStatus, str] = {
@@ -83,6 +87,17 @@ class RequestService:
         except Exception:
             self._session.rollback()
             raise
+        REQUESTS_CREATED.labels(department=decision.department.code, priority=decision.priority.value).inc()
+        # Kişisel veri (başlık, açıklama, adres) loga yazılmaz; yalnızca takip için gereken alanlar.
+        logger.info(
+            "Talep oluşturuldu",
+            extra={
+                "tracking_code": request.tracking_code,
+                "department": decision.department.code,
+                "priority": decision.priority.value,
+                "confidence": round(decision.confidence, 2),
+            },
+        )
         return request
 
     def _unique_tracking_code(self) -> str:

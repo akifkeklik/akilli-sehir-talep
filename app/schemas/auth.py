@@ -57,8 +57,14 @@ class UserBrief(ORMModel):
     role: UserRole
 
 
+class RefreshRequest(InputModel):
+    refresh_token: str = Field(min_length=20, max_length=200)
+
+
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     expires_in: int
+    refresh_token: str
+    refresh_expires_in: int
     user: UserOut

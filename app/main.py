@@ -14,7 +14,10 @@ from fastapi.staticfiles import StaticFiles
 from app.api.routers import analytics, auth, departments, health, ml, requests
 from app.core.config import BASE_DIR, get_settings
 from app.core.exceptions import register_exception_handlers
+from app.core.logging import configure_logging
 from app.core.middleware import SecurityHeadersMiddleware
+from app.core.observability import RequestContextMiddleware
+from app.core.rate_limit import shared_backend
 from app.db.session import SessionLocal, init_db
 from app.ml.registry import init_classifier
 
@@ -34,13 +37,18 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
         with SessionLocal() as session:
             seed_all(session, classifier)
-    logger.info("Uygulama hazır (%s)", settings.environment)
+    if settings.environment == "production" and settings.metrics_enabled and not settings.metrics_token:
+        logger.warning("METRICS_TOKEN tanımlı değil; /metrics herkese açık. Üretimde token tanımlayın.")
+    logger.info(
+        "Uygulama hazır",
+        extra={"environment": settings.environment, "rate_limit_store": type(shared_backend()).__name__},
+    )
     yield
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    configure_logging(settings.log_level, settings.log_format)
 
     app = FastAPI(
         title="AkilliSehirTalep API",
@@ -57,9 +65,12 @@ def create_app() -> FastAPI:
         allow_origins=settings.cors_origin_list,
         allow_credentials=False,  # token Authorization başlığında taşınır, cookie yok
         allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+        expose_headers=["X-Request-ID", "Retry-After"],
     )
     app.add_middleware(SecurityHeadersMiddleware)
+    # En son eklenen en dışta çalışır: süre ölçümü ve istek kimliği her şeyi kapsar.
+    app.add_middleware(RequestContextMiddleware)
     register_exception_handlers(app)
 
     for module in (auth, departments, requests, ml, analytics):

@@ -21,7 +21,13 @@ from app.ml.classifier import RequestClassifier
 from app.ml.registry import get_classifier
 from app.models.enums import UserRole
 from app.models.user import User
-from app.repositories import DepartmentRepository, RequestLogRepository, RequestRepository, UserRepository
+from app.repositories import (
+    DepartmentRepository,
+    RefreshTokenRepository,
+    RequestLogRepository,
+    RequestRepository,
+    UserRepository,
+)
 from app.services.analytics_service import AnalyticsService
 from app.services.auth_service import AuthService
 from app.services.classification_service import ClassificationService
@@ -68,7 +74,7 @@ CitizenOnly = Annotated[User, Depends(require_roles(UserRole.CITIZEN))]
 
 # --- Servis fabrikaları ------------------------------------------------------
 def get_auth_service(db: DbSession) -> AuthService:
-    return AuthService(db, UserRepository(db))
+    return AuthService(db, UserRepository(db), RefreshTokenRepository(db))
 
 
 def get_classification_service(

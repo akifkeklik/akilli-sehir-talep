@@ -31,7 +31,7 @@ def _upgraded_engine(tmp_path: Path):  # type: ignore[no-untyped-def]
 def test_upgrade_creates_all_tables(tmp_path: Path) -> None:
     engine, _ = _upgraded_engine(tmp_path)
     tables = set(inspect(engine).get_table_names())
-    assert {"users", "departments", "requests", "request_logs", "alembic_version"} <= tables
+    assert {"users", "departments", "requests", "request_logs", "refresh_tokens", "alembic_version"} <= tables
     engine.dispose()
 
 

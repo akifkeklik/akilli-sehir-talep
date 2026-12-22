@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     app_name: str = "AkilliSehirTalep"
     environment: str = Field(default="development", pattern="^(development|test|production)$")
     log_level: str = "INFO"
+    # text: geliştirmede okunaklı satırlar; json: üretimde log toplama araçları (ELK, Loki) için.
+    log_format: str = Field(default="text", pattern="^(text|json)$")
 
     # Varsayılan: SQLite. PostgreSQL için örnek:
     # postgresql+psycopg2://kullanici:sifre@localhost:5432/akillisehir
@@ -36,7 +38,9 @@ class Settings(BaseSettings):
 
     jwt_secret_key: str = ""
     jwt_algorithm: str = "HS256"
-    access_token_expire_minutes: int = Field(default=60, ge=5, le=24 * 60)
+    # Access token kısa ömürlüdür; süresi dolunca refresh token ile yenisi alınır.
+    access_token_expire_minutes: int = Field(default=15, ge=5, le=24 * 60)
+    refresh_token_expire_days: int = Field(default=7, ge=1, le=90)
     bcrypt_rounds: int = Field(default=12, ge=4, le=15)
 
     # Virgülle ayrılmış liste: "http://localhost:8000,http://127.0.0.1:8000"
@@ -53,8 +57,15 @@ class Settings(BaseSettings):
     rate_limit_register: str = "5/3600"
     rate_limit_track: str = "30/60"
     rate_limit_predict: str = "60/60"
+    rate_limit_refresh: str = "30/60"
     # Sadece güvenilir bir reverse proxy (nginx vb.) arkasındaysa true yapın.
     trust_proxy_headers: bool = False
+    # Boşsa sayaçlar bellekte tutulur. Çoklu sunucuda ortak sayaç için: redis://localhost:6379/0
+    redis_url: str = ""
+
+    # İzleme: Prometheus formatında /metrics. Token tanımlıysa "Authorization: Bearer <token>" ister.
+    metrics_enabled: bool = True
+    metrics_token: str = ""
 
     @property
     def cors_origin_list(self) -> list[str]:

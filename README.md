@@ -1,5 +1,9 @@
 # AkilliSehirTalep
 
+[![CI](https://github.com/akifkeklik/akilli-sehir-talep/actions/workflows/ci.yml/badge.svg)](https://github.com/akifkeklik/akilli-sehir-talep/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.168-009688)
+
 **Belediye Vatandaş Talep Yönetimi ve Akıllı Birim Yönlendirme Sistemi**
 
 > Bu proje bağımsız bir eğitim / portföy çalışmasıdır. Herhangi bir resmî kurumla bağlantısı yoktur. Tüm kişiler, talepler ve eğitim verisi **sahtedir**.
@@ -31,7 +35,7 @@ Hiçbir ücretli veya harici API kullanılmaz. Model tamamen lokal çalışır.
 
 | Katman | Teknoloji |
 |---|---|
-| API | Python 3.11+, FastAPI, Pydantic v2 |
+| API | Python 3.12+, FastAPI, Pydantic v2 |
 | Veri erişimi | SQLAlchemy 2.x ORM. Varsayılan SQLite, `.env` ile PostgreSQL |
 | ML | scikit-learn (TF-IDF + LogisticRegression), joblib |
 | Güvenlik | JWT (PyJWT), bcrypt, RBAC, CORS, CSP ve güvenlik başlıkları |
@@ -400,6 +404,10 @@ flowchart LR
 | `test_security.py` | Login, arama ve takip kodunda SQL Injection denemeleri, LIKE kaçışlama, XSS payload, güvenlik başlıkları, 422 formatı, bilinmeyen alanlar, bozuk JSON, parola hash'i |
 
 Testler geçici bir SQLite veritabanında çalışır, her test temiz tablolarla başlar ve gerçek veritabanına dokunulmaz.
+
+**Sürekli entegrasyon (GitHub Actions):** Her push ve PR'da iki iş çalışır:
+1. **Tests**: Python 3.12 ve 3.13 üzerinde model eğitimi ve `pytest`.
+2. **Docker + PostgreSQL**: `docker compose up` ile imaj oluşturulur ve PostgreSQL üzerinde açılır. Ardından `/health`, giriş ve seed verisinin (18 talep) yüklendiği doğrulanır.
 
 ## 8. Bilinen Sınırlamalar ve Geliştirme Fikirleri
 

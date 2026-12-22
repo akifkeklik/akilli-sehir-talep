@@ -40,11 +40,11 @@ Hiçbir ücretli veya harici API kullanılmaz. Model tamamen lokal çalışır.
 | ML | scikit-learn (TF-IDF + LogisticRegression), joblib |
 | Güvenlik | JWT access token + refresh token rotation, bcrypt, RBAC, CORS, CSP ve güvenlik başlıkları |
 | Hız sınırı | Kayan pencere algoritması; tek sunucuda bellek, çoklu sunucuda Redis |
-| Gözlemlenebilirlik | JSON loglar + request ID, Prometheus `/metrics`, liveness/readiness uçları |
+| Gözlemlenebilirlik | JSON loglar + request ID, Prometheus `/metrics` ve alarm kuralları, Grafana panosu, liveness/readiness uçları |
 | Arayüz | HTML + CSS + Vanilla JS (ES modules), kütüphanesiz inline SVG grafikler |
 | Migration | Alembic (sürümlü şema değişiklikleri) |
 | Test | pytest + FastAPI TestClient (104 test) |
-| Dağıtım | Dockerfile + docker-compose (API + PostgreSQL 16 + Redis 8) |
+| Dağıtım | Dockerfile + docker-compose (API + PostgreSQL 16 + Redis 8; isteğe bağlı Prometheus 3 + Grafana 13) |
 
 ## 3. Mimari
 
@@ -228,11 +228,21 @@ uvicorn app.main:app --reload
 ### 4.2 Docker (PostgreSQL)
 
 ```bash
-cp .env.example .env      # JWT_SECRET_KEY, POSTGRES_PASSWORD ve METRICS_TOKEN değerlerini doldurun
-docker compose up --build
+cp .env.example .env      # JWT_SECRET_KEY, POSTGRES_PASSWORD, METRICS_TOKEN, GRAFANA_ADMIN_PASSWORD doldurun
+docker compose up --build                         # api + db + redis
+docker compose --profile monitoring up --build    # ek olarak Prometheus + Grafana
 ```
 
 Compose üç servis açar: `api`, `db` (PostgreSQL) ve `redis` (hız sınırı sayaçları). Docker'da loglar JSON formatındadır.
+
+`--profile monitoring` ile iki servis daha açılır:
+
+| Adres | Ne var |
+|---|---|
+| http://localhost:3000 | **Grafana panosu** (giriş yapmadan salt okunur açılır; düzenlemek için `admin` + `GRAFANA_ADMIN_PASSWORD`) |
+| http://localhost:9090/alerts | Prometheus alarm kuralları ve durumları |
+
+İki adres de yalnızca bu bilgisayardan erişilebilir (`127.0.0.1`'e bağlı).
 
 Model imaj oluşturulurken eğitilir. Konteyner açılışında seed çalışır. Seed idempotenttir: tekrar açılışta veriyi çoğaltmaz.
 
@@ -427,6 +437,27 @@ curl -X POST localhost:8000/api/v1/ml/predict \
 
   - Etiketlerde gerçek URL değil route şablonu kullanılır (`/api/v1/requests/{request_id}`). Böylece her ID yeni bir zaman serisi açmaz (*cardinality explosion*).
   - `METRICS_TOKEN` tanımlıysa `/metrics` için `Authorization: Bearer <token>` gerekir.
+- **Grafana panosu** (`monitoring/grafana/dashboards/akillisehir.json`): Pano kod olarak saklanır ve Grafana açılırken otomatik yüklenir (*dashboard as code*). Dört bölümden oluşur:
+
+  | Bölüm | Paneller |
+  |---|---|
+  | Genel durum | API ayakta mı, istek/sn, 5xx hata oranı, p95 yanıt süresi, token hırsızlığı şüphesi |
+  | Trafik ve performans | Uç nokta bazında trafik, durum kodları, p50/p95/p99 gecikme, en yavaş 5 uç nokta |
+  | Güvenlik | Giriş/refresh/logout olayları, hız sınırına takılan istekler |
+  | İş metrikleri | Birim bazında ve önceliğe göre yeni talepler |
+
+- **Alarm kuralları** (`monitoring/prometheus/alerts.yml`): Prometheus bu kuralları 15 saniyede bir değerlendirir. Gerçek bir sistemde Alertmanager bunları e-posta veya Slack'e iletir.
+
+  | Alarm | Ne zaman |
+  |---|---|
+  | `ApiDown` | API'ye 1 dakika ulaşılamazsa |
+  | `HighErrorRate` | 5 dakika boyunca isteklerin %5'inden fazlası 5xx ise |
+  | `SlowResponses` | p95 yanıt süresi 10 dakika boyunca 1 saniyeyi geçerse |
+  | `BruteForceSuspected` | Dakikada 20'den fazla başarısız giriş olursa |
+  | `RefreshTokenReuse` | Kullanılmış bir refresh token tekrar gelirse |
+  | `RateLimitSpike` | Dakikada 30'dan fazla istek hız sınırına takılırsa |
+
+  Prometheus `/metrics`'i token ile okur. Token yapılandırma dosyasında yer almaz, `.env`'den gelir.
 - **Sağlık uçları**: `/health/live` yalnızca sürecin ayakta olduğunu söyler; başarısızsa orkestratör süreci yeniden başlatır. `/health` veritabanı ve modeli kontrol eder; başarısızsa (`503`) yük dengeleyici o sunucuya trafik göndermez.
 
 ### ML pipeline
@@ -476,18 +507,22 @@ Testler geçici bir SQLite veritabanında çalışır, her test temiz tablolarla
 
 **Sürekli entegrasyon (GitHub Actions):** Her push ve PR'da iki iş çalışır:
 1. **Tests**: Python 3.12 ve 3.13 üzerinde, yanında gerçek bir Redis servisiyle model eğitimi ve `pytest`.
-2. **Docker + PostgreSQL + Redis**: `docker compose up` ile üç servis açılır. Ardından şunlar doğrulanır:
+2. **Docker (PostgreSQL, Redis, Prometheus, Grafana)**: `docker compose --profile monitoring up` ile beş servis açılır. Ardından şunlar doğrulanır:
    - `/health`, giriş ve seed verisi (18 talep)
    - Refresh token rotation ve eski token'ın reddi
    - `/metrics`'in token istemesi
    - 11. hatalı girişte `429` ve sayaçların gerçekten Redis'te olması
    - Logların JSON formatında ve request ID içermesi
+   - Prometheus yapılandırmasının ve 6 alarm kuralının geçerli olması
+   - Prometheus'un API'yi token ile okuyabilmesi
+   - Panodaki **her sorgunun** Prometheus'ta hatasız çalışması
+   - Grafana'nın veri kaynağını ve 13 panelli panoyu yüklemesi, panonun giriş yapmadan salt okunur açılması
 
 ## 8. Bilinen Sınırlamalar ve Geliştirme Fikirleri
 
 - Personelin yanlış yönlendirilen talebi başka birime aktarması (re-routing) ve bu düzeltmelerle modelin yeniden eğitilmesi
 - Refresh token'ın `HttpOnly` cookie'ye taşınması (arayüz şu an `sessionStorage` kullanıyor)
-- Grafana panosu ve alarm kuralları (metrikler hazır, görselleştirme yok)
+- Alarmların Alertmanager ile e-posta veya Slack'e iletilmesi
 - Çok worker'lı çalıştırmada Prometheus multiprocess modu
 - Fotoğraf ekleme ve harita üzerinde konum seçimi
 - Öncelik modeli için daha fazla etiketli veri

@@ -1,0 +1,10 @@
+# Pano dosyadan yüklenir: kod olarak saklanır, git'te sürümlenir (dashboard as code).
+apiVersion: 1
+providers:
+  - name: AkilliSehirTalep
+    folder: AkilliSehirTalep
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

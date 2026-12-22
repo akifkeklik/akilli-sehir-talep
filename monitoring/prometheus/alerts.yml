@@ -1,0 +1,47 @@
+# Alarm kuralları. Durumları Prometheus arayüzünde görülür: http://localhost:9090/alerts
+# Gerçek sistemde Alertmanager bunları e-posta, Slack veya SMS olarak iletir.
+groups:
+  - name: akillisehir
+    rules:
+      - alert: ApiDown
+        expr: up{job="akillisehir-api"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "API'ye 1 dakikadır ulaşılamıyor"
+
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[5m]))
+            / clamp_min(sum(rate(http_requests_total[5m])), 1e-9) > 0.05
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "İsteklerin %5'inden fazlası sunucu hatası (5xx) veriyor"
+
+      - alert: SlowResponses
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m]))) > 1
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "İsteklerin %5'i 1 saniyeden uzun sürüyor (p95 > 1 sn)"
+
+      - alert: BruteForceSuspected
+        expr: sum(rate(akillisehir_auth_events_total{event="login_failed"}[5m])) * 60 > 20
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "Dakikada 20'den fazla başarısız giriş: parola deneme saldırısı olabilir"
+
+      - alert: RefreshTokenReuse
+        expr: sum(increase(akillisehir_auth_events_total{event="refresh_reuse_detected"}[10m])) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "Kullanılmış bir refresh token tekrar geldi: token çalınmış olabilir"
+
+      - alert: RateLimitSpike
+        expr: sum(rate(akillisehir_rate_limited_total[5m])) * 60 > 30
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Dakikada 30'dan fazla istek hız sınırına takılıyor"

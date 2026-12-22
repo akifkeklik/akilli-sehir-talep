@@ -50,7 +50,7 @@ jobs:
         run: pytest -q -rs
 
   docker:
-    name: Docker + PostgreSQL smoke test
+    name: Docker smoke test (PostgreSQL, Redis, Prometheus, Grafana)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: tests
@@ -63,10 +63,11 @@ jobs:
             echo "JWT_SECRET_KEY=$(openssl rand -hex 32)"
             echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)"
             echo "METRICS_TOKEN=$(openssl rand -hex 16)"
+            echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)"
           } > .env
 
       - name: Build and start (waits for healthchecks)
-        run: docker compose up -d --build --wait --wait-timeout 180
+        run: docker compose --profile monitoring up -d --build --wait --wait-timeout 240
 
       - name: Health check
         run: curl -fsS http://localhost:8000/health
@@ -120,10 +121,50 @@ jobs:
         run: |
           docker compose logs api --no-log-prefix | grep '"logger": "akillisehir.access"' | tail -3 | jq -e '.request_id'
 
+      - name: Prometheus config and alert rules are valid
+        run: |
+          docker compose exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
+          RULES=$(curl -fsS http://localhost:9090/api/v1/rules | jq '[.data.groups[].rules[]] | length')
+          echo "Loaded alert rules: $RULES"
+          test "$RULES" -eq 6
+
+      - name: Prometheus scrapes the API with the metrics token
+        run: |
+          for i in $(seq 1 30); do
+            UP=$(curl -fsS -G http://localhost:9090/api/v1/query --data-urlencode 'query=up{job="akillisehir-api"}' \
+              | jq -r '.data.result[0].value[1] // "none"')
+            [ "$UP" = "1" ] && break
+            sleep 2
+          done
+          echo "Target up: $UP"
+          test "$UP" = "1"
+
+      - name: Every dashboard query runs on Prometheus
+        run: |
+          jq -r '.panels[] | select(.type != "row") | .targets[].expr' monitoring/grafana/dashboards/akillisehir.json |
+          while IFS= read -r EXPR; do
+            Q=$(echo "$EXPR" | sed 's/\$__rate_interval/1m/g; s/\$__range/1h/g')
+            STATUS=$(curl -sS -G http://localhost:9090/api/v1/query --data-urlencode "query=$Q" | jq -r .status)
+            echo "$STATUS  $EXPR"
+            test "$STATUS" = "success"
+          done
+
+      - name: Grafana loads datasource and dashboard
+        run: |
+          source .env
+          for i in $(seq 1 30); do curl -fsS http://localhost:3000/api/health >/dev/null && break; sleep 2; done
+          curl -fsS -u "admin:$GRAFANA_ADMIN_PASSWORD" http://localhost:3000/api/datasources/uid/prometheus/health | jq -e '.status == "OK"'
+          PANELS=$(curl -fsS -u "admin:$GRAFANA_ADMIN_PASSWORD" http://localhost:3000/api/dashboards/uid/akillisehir-api \
+            | jq '[.dashboard.panels[] | select(.type != "row")] | length')
+          echo "Dashboard panels: $PANELS"
+          test "$PANELS" -eq 13
+          # Pano giriş yapmadan (salt okunur) açılabiliyor mu?
+          curl -fsS http://localhost:3000/api/dashboards/uid/akillisehir-api | jq -e '.meta.canEdit == false'
+
       - name: Show logs on failure
         if: failure()
-        run: docker compose logs
+        run: docker compose --profile monitoring logs
 
       - name: Stop
         if: always()
-        run: docker compose down -v
+        run: docker compose --profile monitoring down -v
